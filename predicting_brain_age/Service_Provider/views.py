@@ -1,20 +1,18 @@
 from django.db.models import Count, Avg, Q
 from django.shortcuts import render, redirect
-import datetime
 import xlwt
 from django.http import HttpResponse
 
 import numpy as np
 import pandas as pd
 
-from sklearn.feature_extraction.text import CountVectorizer
 from sklearn.tree import DecisionTreeClassifier
-from sklearn.metrics import confusion_matrix, accuracy_score, classification_report
+from sklearn.metrics import accuracy_score
 
 from Remote_User.models import ClientRegister_Model, brain_age_prediction, detection_ratio, detection_accuracy
 
 
-# ✅ LOGIN BYPASS (IMPORTANT CHANGE)
+# ✅ LOGIN BYPASS (IMPORTANT)
 def serviceproviderlogin(request):
     return redirect('View_Remote_Users')
 
@@ -47,11 +45,6 @@ def View_BrainAge_Type_Ratio(request):
 def View_Remote_Users(request):
     obj = ClientRegister_Model.objects.all()
     return render(request, 'SProvider/View_Remote_Users.html', {'objects': obj})
-
-
-def ViewTrendings(request):
-    topic = brain_age_prediction.objects.values('topics').annotate(dcount=Count('topics')).order_by('-dcount')
-    return render(request, 'SProvider/ViewTrendings.html', {'objects': topic})
 
 
 def charts(request, chart_type):
@@ -106,23 +99,39 @@ def Download_Predicted_DataSets(request):
     return response
 
 
+# ✅ FINAL FIXED TRAIN MODEL
 def train_model(request):
     detection_accuracy.objects.all().delete()
 
     df = pd.read_csv('Healthcare_Datasets.csv')
 
+    # Convert target
     def apply_results(results):
         return 0 if results == 'No' else 1
 
     df['results'] = df['neurological_diseases'].apply(apply_results)
 
+    # Convert categorical safely
+    df['hypertension'] = df['hypertension'].astype(int)
+    df['heart_disease'] = df['heart_disease'].astype(int)
+
+    # Features
+    X = df[['age', 'hypertension', 'heart_disease', 'avg_glucose_level', 'bmi']]
     y = df['results']
 
-    cv = CountVectorizer(lowercase=False)
-    x = cv.fit_transform(df['idnumber'].astype(str))
+    # Handle missing values
+    X = X.fillna(X.mean())
 
     from sklearn.model_selection import train_test_split
-    X_train, X_test, y_train, y_test = train_test_split(x, y, test_size=0.20)
+    from sklearn.preprocessing import StandardScaler
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.20, stratify=y, random_state=42
+    )
+
+    scaler = StandardScaler()
+    X_train = scaler.fit_transform(X_train)
+    X_test = scaler.transform(X_test)
 
     # SVM
     from sklearn import svm
@@ -133,7 +142,7 @@ def train_model(request):
 
     # Logistic Regression
     from sklearn.linear_model import LogisticRegression
-    reg = LogisticRegression()
+    reg = LogisticRegression(max_iter=1000)
     reg.fit(X_train, y_train)
     y_pred = reg.predict(X_test)
     detection_accuracy.objects.create(names="Logistic Regression", ratio=accuracy_score(y_test, y_pred) * 100)

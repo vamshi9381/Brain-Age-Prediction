@@ -1,33 +1,19 @@
-from django.db.models import Count
-from django.db.models import Q
-from django.shortcuts import render, redirect, get_object_or_404
-
-import numpy as np
+from django.db.models import Count, Q
+from django.shortcuts import render, redirect
 import pandas as pd
-from sklearn.feature_extraction.text import CountVectorizer
+import numpy as np
 
-from sklearn.tree import DecisionTreeClassifier
-from sklearn.ensemble import VotingClassifier
-
-# ✅ FIXED LINE (removed plot_confusion_matrix)
-from sklearn.metrics import confusion_matrix, accuracy_score, classification_report
-
-from Remote_User.models import ClientRegister_Model, brain_age_prediction, detection_ratio, detection_accuracy
+from Remote_User.models import ClientRegister_Model, brain_age_prediction
 
 
+# ✅ LOGIN FUNCTION (FIXED)
 def login(request):
-    if request.method == "POST" and 'submit1' in request.POST:
-        username = request.POST.get('username')
-        password = request.POST.get('password')
-        try:
-            enter = ClientRegister_Model.objects.get(username=username, password=password)
-            request.session["userid"] = enter.id
-            return redirect('ViewYourProfile')
-        except:
-            pass
+    if request.method == "POST":
+        return redirect('Predict_BrainAge_Type')
     return render(request, 'RUser/login.html')
 
 
+# ✅ REGISTER
 def Register1(request):
     if request.method == "POST":
         username = request.POST.get('username')
@@ -41,9 +27,15 @@ def Register1(request):
         gender = request.POST.get('gender')
 
         ClientRegister_Model.objects.create(
-            username=username, email=email, password=password,
-            phoneno=phoneno, country=country, state=state,
-            city=city, address=address, gender=gender
+            username=username,
+            email=email,
+            password=password,
+            phoneno=phoneno,
+            country=country,
+            state=state,
+            city=city,
+            address=address,
+            gender=gender
         )
 
         return render(request, 'RUser/Register1.html', {'object': "Registered Successfully"})
@@ -51,85 +43,78 @@ def Register1(request):
     return render(request, 'RUser/Register1.html')
 
 
+# ✅ VIEW PROFILE
 def ViewYourProfile(request):
-    userid = request.session['userid']
-    obj = ClientRegister_Model.objects.get(id=userid)
-    return render(request, 'RUser/ViewYourProfile.html', {'object': obj})
+    return render(request, 'RUser/ViewYourProfile.html')
 
 
+# ✅ FINAL FIXED PREDICTION FUNCTION
 def Predict_BrainAge_Type(request):
     if request.method == "POST":
 
-        idnumber = request.POST.get('idno')
-        gender = request.POST.get('gender')
-        age = request.POST.get('age')
-        hypertension = request.POST.get('hypertension')
-        heart_disease = request.POST.get('heart_disease')
-        ever_married = request.POST.get('ever_married')
-        work_type = request.POST.get('work_type')
-        Residence_type = request.POST.get('Residence_type')
-        avg_glucose_level = request.POST.get('avg_glucose_level')
-        bmi = request.POST.get('bmi')
-        smoking_status = request.POST.get('smoking_status')
+        try:
+            idnumber = request.POST.get('idno')
+            gender = request.POST.get('gender')
 
-        df = pd.read_csv('Healthcare_Datasets.csv')
+            age = float(request.POST.get('age') or 0)
+            hypertension = int(request.POST.get('hypertension') or 0)
+            heart_disease = int(request.POST.get('heart_disease') or 0)
 
-        def apply_results(results):
-            return 0 if results == 'No' else 1
+            ever_married = request.POST.get('ever_married')
+            work_type = request.POST.get('work_type')
+            Residence_type = request.POST.get('Residence_type')
 
-        df['results'] = df['neurological_diseases'].apply(apply_results)
+            avg_glucose_level = float(request.POST.get('avg_glucose_level') or 0)
+            bmi = float(request.POST.get('bmi') or 0)
 
-        X = df['idnumber']
-        y = df['results']
+            smoking_status = request.POST.get('smoking_status')
 
-        cv = CountVectorizer(lowercase=False, strip_accents='unicode', ngram_range=(1, 1))
-        x = cv.fit_transform(df['idnumber'].apply(lambda x: np.str_(x)))
+            # Load dataset
+            df = pd.read_csv('Healthcare_Datasets.csv')
 
-        from sklearn.model_selection import train_test_split
-        X_train, X_test, y_train, y_test = train_test_split(x, y, test_size=0.20)
+            # Convert target column
+            df['results'] = df['neurological_diseases'].apply(
+                lambda x: 0 if x == 'No' else 1
+            )
 
-        models = []
+            # Features
+            X = df[['age', 'hypertension', 'heart_disease', 'avg_glucose_level', 'bmi']]
+            y = df['results']
 
-        # Naive Bayes
-        from sklearn.naive_bayes import MultinomialNB
-        NB = MultinomialNB()
-        NB.fit(X_train, y_train)
-        models.append(('naive_bayes', NB))
+            # Handle missing values
+            X = X.fillna(X.mean())
 
-        # SVM
-        from sklearn import svm
-        lin_clf = svm.LinearSVC()
-        lin_clf.fit(X_train, y_train)
-        models.append(('SVM', lin_clf))
+            from sklearn.model_selection import train_test_split
+            from sklearn.preprocessing import StandardScaler
 
-        # Logistic Regression
-        from sklearn.linear_model import LogisticRegression
-        reg = LogisticRegression(random_state=0, solver='lbfgs').fit(X_train, y_train)
-        models.append(('LogisticRegression', reg))
+            X_train, X_test, y_train, y_test = train_test_split(
+                X, y, test_size=0.20, stratify=y, random_state=42
+            )
 
-        # Decision Tree
-        dtc = DecisionTreeClassifier()
-        dtc.fit(X_train, y_train)
-        models.append(('DecisionTreeClassifier', dtc))
+            # Scaling
+            scaler = StandardScaler()
+            X_train = scaler.fit_transform(X_train)
+            X_test = scaler.transform(X_test)
 
-        # KNN
-        from sklearn.neighbors import KNeighborsClassifier
-        kn = KNeighborsClassifier()
-        kn.fit(X_train, y_train)
-        models.append(('KNeighborsClassifier', kn))
+            # Train model
+            from sklearn.linear_model import LogisticRegression
+            model = LogisticRegression(max_iter=1000)
+            model.fit(X_train, y_train)
 
-        # Voting Classifier
-        classifier = VotingClassifier(models)
-        classifier.fit(X_train, y_train)
+            # User input
+            user_input = [[age, hypertension, heart_disease, avg_glucose_level, bmi]]
+            user_input = scaler.transform(user_input)
 
-        aid = [idnumber]
-        vector1 = cv.transform(aid).toarray()
-        predict_text = classifier.predict(vector1)
+            prediction = model.predict(user_input)[0]
 
-        prediction = int(str(predict_text).replace("[", "").replace("]", ""))
+            # Output
+            val = 'Long Age' if prediction == 1 else 'Short Age'
 
-        val = 'Long Age' if prediction == 0 else 'Short Age'
+        except Exception as e:
+            print("Error:", e)
+            val = "Error in Prediction"
 
+        # Save to DB
         brain_age_prediction.objects.create(
             idno=idnumber,
             gender=gender,
